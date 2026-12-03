@@ -349,6 +349,43 @@ var _ = Describe("Node IP Handler DPUHost event filtering", func() {
 	})
 })
 
+var _ = It("reconciles the DPU gateway on the initial node event", func() {
+	Expect(config.PrepareTestConfig()).To(Succeed())
+	DeferCleanup(config.PrepareTestConfig)
+	config.OvnKubeNode.Mode = ovntypes.NodeModeDPU
+
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name: "worker2",
+		Annotations: map[string]string{
+			util.OVNNodePrimaryDPUHostAddr: `{"ipv4":"10.0.120.2/29"}`,
+			util.OvnNodeIfAddr:             `{"ipv4":"10.0.110.218/24"}`,
+			util.OvnNodeL3GatewayConfig:    `{"default":{"mode":"shared","mac-address":"52:54:00:e2:ed:d0","ip-addresses":["10.0.110.218/24"],"next-hops":["10.0.120.3"]}}`,
+			util.OvnNodeChassisID:          "chassis-id",
+		},
+	}}
+	client := fake.NewSimpleClientset(node)
+	wf, err := factory.NewNodeWatchFactory(&util.OVNNodeClientset{KubeClient: client}, node.Name)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(wf.Shutdown)
+	Expect(wf.Start()).To(Succeed())
+
+	nc := &DefaultNodeNetworkController{Gateway: &gateway{nodeIPManager: &addressManager{
+		nodeName:      node.Name,
+		watchFactory:  wf,
+		nodeAnnotator: kube.NewNodeAnnotator(&kube.Kube{KClient: client}, node.Name),
+	}}}
+	nc.name = node.Name
+	handler := &nodeEventHandler{objType: factory.NodeType, nc: nc}
+	Expect(handler.AddResource(node, false)).To(Succeed())
+
+	updated, err := client.CoreV1().Nodes().Get(context.Background(), node.Name, metav1.GetOptions{})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(updated.Annotations[util.OvnNodeIfAddr]).To(MatchJSON(`{"ipv4":"10.0.120.2/29"}`))
+	gatewayConfig, err := util.ParseNodeL3GatewayAnnotation(updated)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(gatewayConfig.IPAddresses).To(ConsistOf(ovntest.MustParseIPNet("10.0.120.2/29")))
+})
+
 var _ = Describe("Node IP Handler address annotation updates", func() {
 	var tc *testCtx
 

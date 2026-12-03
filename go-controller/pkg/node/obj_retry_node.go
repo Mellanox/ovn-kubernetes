@@ -161,6 +161,12 @@ func (h *nodeEventHandler) AddResource(obj interface{}, _ bool) error {
 		node := obj.(*corev1.Node)
 		// if it's our node that is changing, then nothing to do as we dont add our own IP to the nftables rules
 		if node.Name == h.nc.name {
+			// The host IP may have changed before this watch was registered.
+			if config.IsModeDPU() {
+				if gw, ok := h.nc.Gateway.(*gateway); ok && gw.nodeIPManager != nil {
+					return gw.nodeIPManager.updateGatewayAddressAnnotations()
+				}
+			}
 			if config.IsModeDPUHost() || config.IsModeFull() {
 				if util.NodeDontSNATSubnetAnnotationExist(node) {
 					err := managementport.UpdateNoSNATSubnetsSets(node, util.ParseNodeDontSNATSubnetsList)
